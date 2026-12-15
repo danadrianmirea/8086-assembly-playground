@@ -294,13 +294,20 @@ vsSource LABEL BYTE
     BYTE "        return;",10
     BYTE "    }",10
     BYTE "    if(mode==2){",10
-    BYTE "        // 512 strips, each with a duplicate vertex at either end.",10
-    BYTE "        int row=id/1028;",10
-    BYTE "        int k=clamp(id%1028-1,0,1025);",10
-    BYTE "        ivec2 c=ivec2(k/2,row+k%2);",10
-    BYTE "        vec2 xz=vec2(c)*.5-128.;",10
-    BYTE "        P=vec3(xz.x,hill(c),xz.y);",10
-    BYTE "        N=hillNormal(c);",10
+    BYTE "        // The middle 512 cells still match the collision grid exactly.",10
+    BYTE "        // Add 64 progressively wider rows of scenery on each side.",10
+    BYTE "        int row=id/1284;",10
+    BYTE "        int k=clamp(id%1284-1,0,1281);",10
+    BYTE "        ivec2 c=ivec2(k/2,row+k%2)-64;",10
+    BYTE "        ivec2 edge=clamp(c,ivec2(0),ivec2(512));",10
+    BYTE "        vec2 outside=vec2(c-edge);",10
+    BYTE "        vec2 stretch=.5+.032*abs(outside);",10
+    BYTE "        vec2 xz=vec2(edge)*.5-128.+outside*stretch;",10
+    BYTE "        ivec2 sampleCell=2*edge-c;",10
+    BYTE "        P=vec3(xz.x,hill(sampleCell),xz.y);",10
+    BYTE "        N=hillNormal(sampleCell);",10
+    BYTE "        N.xz*=mix(vec2(1.),-.5/(.5+.064*abs(outside)),notEqual(c,edge));",10
+    BYTE "        N=normalize(N);",10
     BYTE "    }else if(mode==6){",10
     BYTE "        // Three tapered blades per clump, anchored to a stable world grid.",10
     BYTE "        int blade=id/3, part=id%3, clump=blade/3;",10
@@ -446,6 +453,17 @@ fsSource LABEL BYTE
     BYTE "            sum+=texture(depthMap,vec3(q.xy+vec2(x,y)*texel,z));",10
     BYTE "    return sum/9.;",10
     BYTE "}",10
+    BYTE "// Use the same world direction for sky pixels and distant terrain.",10
+    BYTE "vec3 panorama(vec3 ray){",10
+    BYTE "    float u=fract(.71+atan(ray.x,-ray.z)/6.2831853);",10
+    BYTE "    float t=.562-atan(ray.y*2.4)*.43;",10
+    BYTE "    vec3 sky=textureLod(skyMap,vec2(u,clamp(t,.001,.999)),0.).rgb;",10
+    BYTE "    // Feather the two ends of the panorama at the longitude seam.",10
+    BYTE "    float seam=min(u,1.-u);",10
+    BYTE "    vec3 other=textureLod(skyMap,vec2(1.-u,clamp(t,.001,.999)),0.).rgb;",10
+    BYTE "    sky=mix(sky,other,.5*(1.-smoothstep(0.,.012,seam)));",10
+    BYTE "    return sky;",10
+    BYTE "}",10
     BYTE "vec3 hud(){",10
     BYTE "    // Packed 3x5 glyphs for 0-9, F, P, S and space.",10
     BYTE "    const int bits[14]=int[](31599,11415,29671,29647,23497,31183,31215,29257,31727,31695,31204,31716,31183,0);",10
@@ -482,19 +500,7 @@ fsSource LABEL BYTE
     BYTE "        ray.yz=mat2(c.y,-s.y,s.y,c.y)*ray.yz;",10
     BYTE "        ray.xz=mat2(c.x,s.x,-s.x,c.x)*ray.xz;",10
     BYTE "        ray=normalize(ray);",10
-    BYTE "        float u=fract(.71+atan(ray.x,-ray.z)/6.2831853);",10
-    BYTE "        float t=.562-atan(ray.y*2.4)*.43;",10
-    BYTE "        vec3 sky=textureLod(skyMap,vec2(u,clamp(t,.001,.999)),0.).rgb;",10
-    BYTE "        // Feather the two ends of the panorama at the longitude seam.",10
-    BYTE "        float seam=min(u,1.-u);",10
-    BYTE "        vec3 other=textureLod(skyMap,vec2(1.-u,clamp(t,.001,.999)),0.).rgb;",10
-    BYTE "        sky=mix(sky,other,.5*(1.-smoothstep(0.,.012,seam)));",10
-    BYTE "        // Beyond the detailed mesh continue the meadow to the horizon.",10
-    BYTE "        float distanceXZ=(eye().y-contact.y)/max(.001,-ray.y);",10
-    BYTE "        vec2 field=eye().xz+ray.xz*distanceXZ;",10
-    BYTE "        vec3 meadow=texture(grassMap,field/4.).rgb*vec3(1.,.98,1.05);",10
-    BYTE "        sky=mix(sky,meadow,smoothstep(.005,.105,-ray.y));",10
-    BYTE "        color=vec4(pow(sky,vec3(1./2.2)),1.);",10
+    BYTE "        color=vec4(pow(panorama(ray),vec3(1./2.2)),1.);",10
     BYTE "        return;",10
     BYTE "    }",10
     BYTE "    vec3 n=normalize(N), v=normalize(eye()-P), hit=P;",10
@@ -515,9 +521,11 @@ fsSource LABEL BYTE
     BYTE "    vec3 direct=vec3(1.,.84,.49)*lit*nl*(base+spec*(mode==1?.085:.008));",10
     BYTE "    vec3 rgb=base*ambient+direct;",10
     BYTE "    if(mode==2 || mode==6){",10
-    BYTE "        float edge=smoothstep(camera.y-4.,camera.y,max(abs(P.x),abs(P.z)));",10
-    BYTE "        if(mode==2) rgb=mix(rgb,texture(grassMap,P.xz/4.).rgb*vec3(1.,.98,1.05),edge);",10
-    BYTE "        rgb=mix(rgb,vec3(.34,.52,.21),smoothstep(9.,35.,length(P-eye()))*.35*(1.-edge));",10
+    BYTE "        float distanceToEye=length(P-eye());",10
+    BYTE "        float edge=smoothstep(camera.y+24.,camera.y+150.,max(abs(P.x),abs(P.z)));",10
+    BYTE "        rgb=mix(rgb,vec3(.34,.52,.21),smoothstep(9.,45.,distanceToEye)*.35);",10
+    BYTE "        float haze=max(edge,smoothstep(55.,152.,distanceToEye));",10
+    BYTE "        if(haze>0.) rgb=mix(rgb,panorama(-v),haze);",10
     BYTE "        // Signed distance to the same square used by the movement clamp.",10
     BYTE "        float d=camera.x-max(abs(P.x),abs(P.z));",10
     BYTE "        float aa=clamp(fwidth(d),.008,2.);",10
@@ -1253,7 +1261,7 @@ draw PROC
     mov ecx, 4
     mov edx, reliefOn
     call pUniform1i
-    renderBatch 2, 5, <1028 * 512> ; one connected strip across the grid
+    renderBatch 2, 5, <1284 * 640> ; one connected strip across the grid
     renderBatch 6, 4, 360000     ; 200 x 200 clumps, 3 blades each
     renderBatch 3, 5, 4          ; panoramic sky
     mov ecx, 0B71h
