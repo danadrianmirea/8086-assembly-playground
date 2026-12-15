@@ -183,7 +183,132 @@ indices DWORD 7 DUP (?)
 vertices REAL4 (MAX_CORNERS * 6) DUP (?)
 cornerCount DWORD ?
 
+GetStockObject PROTO
+SelectObject PROTO
+wglUseFontBitmapsA PROTO
+wsprintfA PROTO
+glPushAttrib PROTO
+glPopAttrib PROTO
+glOrtho PROTO
+glRecti PROTO
+glRasterPos2i PROTO
+glListBase PROTO
+glCallLists PROTO
+
+.const
+fpsFormat BYTE "%u FPS",0
+panelColor REAL4 0.035, 0.055, 0.085
+.data
+fpsText BYTE "-- FPS",0, 17 DUP (0)
+fpsLength DWORD 6
+.data?
+sampleStart QWORD ?
+frameCount DWORD ?
+
 .code
+; Reserve lists 32..127 for ASCII 32..127. List 1 contains the floor.
+setupFPS PROC
+    sub rsp, 40
+    mov ecx, 11                    ; ANSI_FIXED_FONT
+    call GetStockObject
+    mov rdx, rax
+    mov rcx, dc
+    call SelectObject
+    mov [rsp+32], rax
+    mov rcx, dc
+    mov edx, 32
+    mov r8d, 96
+    mov r9d, 32
+    call wglUseFontBitmapsA
+    mov rcx, dc
+    mov rdx, [rsp+32]
+    mov [rsp+32], eax
+    call SelectObject
+    mov eax, [rsp+32]
+    add rsp, 40
+    ret
+setupFPS ENDP
+
+drawFPS PROC
+    sub rsp, 56
+    ; Average completed frames over at least half a second.
+    call GetTickCount64
+    mov r9, rax
+    sub rax, sampleStart
+    cmp rax, 500
+    jb showFPS
+    mov sampleStart, r9
+    mov rcx, rax
+    imul eax, frameCount, 1000
+    mov frameCount, 0
+    mov rdx, rcx
+    shr rdx, 1
+    add rax, rdx                   ; round to nearest integer
+    xor edx, edx
+    div rcx
+    mov r8d, eax
+    lea rcx, fpsText
+    lea rdx, fpsFormat
+    call wsprintfA
+    mov fpsLength, eax
+showFPS:
+    mov ecx, 23001h                ; current, enable, transform and list state
+    call glPushAttrib
+    mov ecx, 0B50h
+    call glDisable
+    mov ecx, 0B71h
+    call glDisable
+    mov ecx, 1701h
+    call glMatrixMode
+    call glPushMatrix
+    call glLoadIdentity
+    ; Orthographic pixel coordinates with (0,0) at the upper left.
+    xorps xmm0, xmm0
+    cvtsi2sd xmm1, client[8]
+    cvtsi2sd xmm2, client[12]
+    xorps xmm3, xmm3
+    mov eax, -1
+    cvtsi2sd xmm4, eax
+    movsd QWORD PTR [rsp+32], xmm4
+    mov eax, 1
+    cvtsi2sd xmm4, eax
+    movsd QWORD PTR [rsp+40], xmm4
+    call glOrtho
+    mov ecx, 1700h
+    call glMatrixMode
+    call glPushMatrix
+    call glLoadIdentity
+    movss xmm0, panelColor
+    movss xmm1, panelColor[4]
+    movss xmm2, panelColor[8]
+    call glColor3f
+    mov ecx, 10
+    mov edx, 10
+    imul r8d, fpsLength, 9
+    add r8d, 30
+    mov r9d, 40
+    call glRecti
+    movss xmm0, unitAxis
+    movss xmm1, unitAxis
+    movss xmm2, unitAxis
+    call glColor3f
+    mov ecx, 20
+    mov edx, 30
+    call glRasterPos2i
+    xor ecx, ecx                   ; list index = ASCII
+    call glListBase
+    mov ecx, fpsLength
+    mov edx, 1401h                 ; GL_UNSIGNED_BYTE
+    lea r8, fpsText
+    call glCallLists
+    call glPopMatrix
+    mov ecx, 1701h
+    call glMatrixMode
+    call glPopMatrix
+    call glPopAttrib
+    add rsp, 56
+    ret
+drawFPS ENDP
 ; Expand each OBJ corner to six floats: normal.xyz followed by position.xyz.
 ; A position can have different normals on different faces.
 copyVector MACRO sourceArray, countVar, indexOffset, destOffset
@@ -648,8 +773,10 @@ draw PROC
     call glLightfv
     call drawPot
     call drawFloor
+    call drawFPS
     mov rcx, dc
     call SwapBuffers
+    inc frameCount
 done:
     add rsp, 40
     ret
@@ -972,11 +1099,15 @@ meshReady:
     mov bulb, rax
     call GetTickCount64
     mov orbitStart, rax
+    mov sampleStart, rax
     mov ecx, 0D57h                ; GL_STENCIL_BITS
     lea rdx, [rsp+96]
     call glGetIntegerv
     cmp DWORD PTR [rsp+96], 0
     je failed
+    call setupFPS
+    test eax, eax
+    jz failed
     call buildFloor
     call setupLighting
     mov ecx, 0B71h             ; GL_DEPTH_TEST
