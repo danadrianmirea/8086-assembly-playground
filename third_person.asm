@@ -57,8 +57,10 @@ faceZ REAL4 -1.0
 yaw REAL4 0.0
 pitch REAL4 6.0
 lightPos REAL4 4.0, 9.0, 3.0
-limitLow REAL4 -15.0
-limitHigh REAL4 15.0
+; World-space half widths. Leave room behind the player for the orbit camera.
+fieldExtent REAL4 128.0
+limitLow REAL4 -120.0
+limitHigh REAL4 120.0
 runScale REAL4 2.8
 .data?
 clipID DWORD ?
@@ -257,9 +259,16 @@ vsSource LABEL BYTE
     BYTE "        // 256 rows of strips, two degenerate vertices between rows.",10
     BYTE "        int row=id/516;",10
     BYTE "        int k=clamp(id%516-1,0,513);",10
-    BYTE "        vec2 uv=vec2(k/2,row+k%2)/256.;",10
+    BYTE "        // Keep 1/8-unit spacing near the player. Stretch only distant rows.",10
+    BYTE "        vec2 grid=vec2(k/2,row+k%2)-128.;",10
+    BYTE "        vec2 center=round(actor.xy*8.)/8.;",10
+    BYTE "        vec2 nearGrid=center+grid*.125;",10
+    BYTE "        vec2 outer=max(abs(grid)-80.,0.)/48.;",10
+    BYTE "        vec2 xz=nearGrid+outer*outer*(sign(grid)*(camera.y-16.)-center);",10
+    BYTE "        xz=clamp(xz,vec2(-camera.y),vec2(camera.y));",10
+    BYTE "        vec2 uv=xz/32.+.5;",10
     BYTE "        float y=relief==0 ? 0. : amplitude*(2.*textureLod(terrain,uv,2.).a-1.);",10
-    BYTE "        P=vec3(uv.x*32.-16.,y,uv.y*32.-16.);",10
+    BYTE "        P=vec3(xz.x,y,xz.y);",10
     BYTE "        N=vec3(0,1,0);",10
     BYTE "    }else if(mode==6){",10
     BYTE "        // Three tapered blades per clump, anchored to a stable world grid.",10
@@ -272,6 +281,8 @@ vsSource LABEL BYTE
     BYTE "        float fade=1.-smoothstep(3.,9.9,length(root-actor.xy));",10
     BYTE "        float a=h.z*6.28+float(blade%3)*2.0944;",10
     BYTE "        vec2 dir=vec2(cos(a),sin(a));",10
+    BYTE "        // Trim the grass along the painted perimeter.",10
+    BYTE "        fade*=smoothstep(.15,.35,abs(max(abs(root.x),abs(root.y))-camera.x));",10
     BYTE "        vec2 uv=root/32.+.5;",10
     BYTE "        float y=relief==0?0.:amplitude*(2.*textureLod(terrain,uv,2.).a-1.);",10
     BYTE "        float tip=part==2?1.:0.;",10
@@ -361,7 +372,7 @@ fsSource LABEL BYTE
     BYTE "    float lod=clamp(log2(max(footprint,1.)),0.,5.);",10
     BYTE "    float fade=(1.-smoothstep(2.,4.,lod))*smoothstep(.06,.22,v.y);",10
     BYTE "    // Limit offsets at the mesh boundary and at grazing angles.",10
-    BYTE "    fade*=smoothstep(0.,.45,16.-max(abs(P.x),abs(P.z)));",10
+    BYTE "    fade*=smoothstep(0.,.45,camera.y-max(abs(P.x),abs(P.z)));",10
     BYTE "    if(fade>0.){",10
     BYTE "        vec2 ray=v.xz/max(v.y,.18);",10
     BYTE "        int steps=int(mix(24.,8.,clamp(v.y,0.,1.)));",10
@@ -476,9 +487,22 @@ fsSource LABEL BYTE
     BYTE "    vec3 direct=vec3(1.,.84,.49)*lit*nl*(base+spec*(mode==1?.085:.008));",10
     BYTE "    vec3 rgb=base*ambient+direct;",10
     BYTE "    if(mode==2 || mode==6){",10
-    BYTE "        float edge=smoothstep(13.,16.,max(abs(P.x),abs(P.z)));",10
+    BYTE "        float edge=smoothstep(camera.y-4.,camera.y,max(abs(P.x),abs(P.z)));",10
     BYTE "        if(mode==2) rgb=mix(rgb,texture(grassMap,P.xz/4.).rgb*vec3(1.,.98,1.05),edge);",10
     BYTE "        rgb=mix(rgb,vec3(.34,.52,.21),smoothstep(9.,35.,length(P-eye()))*.35*(1.-edge));",10
+    BYTE "        // Signed distance to the same square used by the movement clamp.",10
+    BYTE "        float d=camera.x-max(abs(P.x),abs(P.z));",10
+    BYTE "        float aa=clamp(fwidth(d),.008,2.);",10
+    BYTE "        float nearEdge=1.-smoothstep(0.,6.,camera.x-max(abs(actor.x),abs(actor.y)));",10
+    BYTE "        vec3 paint=mix(vec3(1.,.72,.085),vec3(1.,.145,.018),nearEdge);",10
+    BYTE "        float width=max(.145,.65*aa);",10
+    BYTE "        float line=1.-smoothstep(width-.5*aa,width+.5*aa,abs(d));",10
+    BYTE "        float guide=1.-smoothstep(.035,.035+aa,abs(d-.52));",10
+    BYTE "        float along=abs(P.x)>abs(P.z)?P.z:P.x;",10
+    BYTE "        guide*=step(.45,fract(along*.5))*(1.-smoothstep(.05,.4,aa));",10
+    BYTE "        rgb*=1.-.52*smoothstep(-.1,.3,-d)*(1.-edge);",10
+    BYTE "        rgb+=paint*nearEdge*.32*exp(-abs(d)*3.);",10
+    BYTE "        rgb=mix(rgb,paint,max(line,guide));",10
     BYTE "    }",10
     BYTE "    color=vec4(pow(rgb,vec3(1./2.2)),1.);",10
     BYTE "}",10
@@ -1003,8 +1027,8 @@ updateUniforms PROC
     mov frameCount, 0
 uploadCamera:
     xor ecx, ecx
-    xorps xmm1, xmm1
-    xorps xmm2, xmm2
+    movss xmm1, limitHigh     ; camera.x is the playable half width
+    movss xmm2, fieldExtent   ; camera.y is the ground half width
     xorps xmm3, xmm3
     mov eax, DWORD PTR yaw
     mov [rsp+32], eax
@@ -1060,11 +1084,11 @@ bakeTerrain PROC
     call glTexImage2D
     mov ecx, 0DE1h
     mov edx, 2802h
-    mov r8d, 812Fh              ; GL_CLAMP_TO_EDGE
+    mov r8d, 8370h              ; GL_MIRRORED_REPEAT keeps the 32-unit grass scale
     call glTexParameteri
     mov ecx, 0DE1h
     mov edx, 2803h
-    mov r8d, 812Fh
+    mov r8d, 8370h
     call glTexParameteri
     mov ecx, 0DE1h
     mov edx, 2801h
