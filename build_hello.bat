@@ -1,2 +1,16 @@
-ml64 /c hello.asm   
-link .\hello.obj /subsystem:console /entry:main /libpath:"C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64" kernel32.lib
+@echo off
+setlocal
+if /i "%VSCMD_ARG_TGT_ARCH%"=="x64" goto build
+
+set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+for /f "usebackq delims=" %%i in (`"%vswhere%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "vsroot=%%i"
+if not defined vsroot (
+    echo Visual Studio C++ x64 Build Tools not found.
+    exit /b 1
+)
+call "%vsroot%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+
+:build
+cd /d "%~dp0" || exit /b 1
+ml64 /c hello.asm || exit /b 1
+link hello.obj /subsystem:console /entry:main kernel32.lib || exit /b 1
