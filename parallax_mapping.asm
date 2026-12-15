@@ -213,7 +213,7 @@ vsSource LABEL BYTE
     BYTE "layout(location=3) uniform int mode;",10
     BYTE "layout(location=4) uniform int relief;",10
     BYTE "layout(binding=3) uniform sampler2D terrain;",10
-    BYTE "const float amplitude=.075; // rock heights span [-amplitude,+amplitude]",10
+    BYTE "const float amplitude=.062; // rock heights span [-amplitude,+amplitude]",10
     BYTE "out vec3 P, N;",10
     BYTE "out vec4 lightClip;",10
     BYTE "out vec2 pixel;",10
@@ -276,7 +276,7 @@ fsSource LABEL BYTE
     BYTE "layout(location=3) uniform int mode;",10
     BYTE "layout(location=4) uniform int relief;",10
     BYTE "layout(binding=3) uniform sampler2D terrain;",10
-    BYTE "const float amplitude=.075; // rock heights span [-amplitude,+amplitude]",10
+    BYTE "const float amplitude=.062; // rock heights span [-amplitude,+amplitude]",10
     BYTE "layout(binding=0) uniform sampler2DShadow depthMap;",10
     BYTE "layout(binding=1) uniform sampler2D rockMap;",10
     BYTE "layout(binding=2) uniform sampler2D porcelainMap;",10
@@ -328,7 +328,7 @@ fsSource LABEL BYTE
     BYTE "        hit=vec3((uv.x-.5)*32.,mix(P.y,amplitude*(1.-2.*t),fade),(uv.y-.5)*32.);",10
     BYTE "    }",10
     BYTE "    // Central differences give a world-space normal with Y pointing up.",10
-    BYTE "    float d=exp2(lod)/float(textureSize(terrain,0).x);",10
+    BYTE "    float d=1.5*exp2(lod)/float(textureSize(terrain,0).x);",10
     BYTE "    vec2 x=vec2(d,0.),z=x.yx;",10
     BYTE "    float sx=textureLod(terrain,uv-x,lod).a-textureLod(terrain,uv+x,lod).a;",10
     BYTE "    float sz=textureLod(terrain,uv-z,lod).a-textureLod(terrain,uv+z,lod).a;",10
@@ -385,10 +385,18 @@ fsSource LABEL BYTE
     BYTE "void main(){",10
     BYTE "    if(mode==0) return;",10
     BYTE "    if(mode==5){",10
-    BYTE "        vec3 rock=rockFloor(P.xz/(6.*.38));",10
-    BYTE "        float luminance=dot(rock,vec3(.2126,.7152,.0722));",10
-    BYTE "        // Estimate relief from linear intensity, suppressing the darkest pits.",10
-    BYTE "        color=vec4(rock,smoothstep(.12,.98,luminance));",10
+    BYTE "        // Smooth only the baked height. Keep the original rock colors sharp.",10
+    BYTE "        vec2 uv=P.xz/(6.*.38);",10
+    BYTE "        vec2 stepUV=dFdx(uv)+dFdy(uv);",10
+    BYTE "        vec3 rock=rockFloor(uv);",10
+    BYTE "        const float w[5]=float[](1.,4.,6.,4.,1.);",10
+    BYTE "        float height=0.;",10
+    BYTE "        for(int j=-2;j<=2;++j) for(int i=-2;i<=2;++i){",10
+    BYTE "            vec3 c=rockFloor(uv+vec2(i,j)*stepUV*1.5);",10
+    BYTE "            float h=smoothstep(.12,.98,dot(c,vec3(.2126,.7152,.0722)));",10
+    BYTE "            height+=w[i+2]*w[j+2]*h;",10
+    BYTE "        }",10
+    BYTE "        color=vec4(rock,height/256.);",10
     BYTE "        return;",10
     BYTE "    }",10
     BYTE "    if(mode==4){ color=vec4(hud(),1); return; }",10
