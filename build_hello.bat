@@ -12,5 +12,7 @@ call "%vsroot%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
 
 :build
 cd /d "%~dp0" || exit /b 1
-ml64 /c hello.asm || exit /b 1
-link hello.obj /subsystem:console /entry:main kernel32.lib || exit /b 1
+set "example=hello"
+if /i "%~1"=="hello_write" set "example=hello_write"
+ml64 /c %example%.asm || exit /b 1
+link %example%.obj /subsystem:console /entry:main kernel32.lib || exit /b 1
