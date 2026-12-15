@@ -35,7 +35,7 @@ QueryPerformanceFrequency PROTO
 .const
 swapName BYTE "wglSwapIntervalEXT",0
 className BYTE "TeapotViewer",0
-titleText BYTE "Rock floor | WASD | Space / C | Esc releases mouse | Click to resume",0
+titleText BYTE "Blue porcelain | WASD | Space / C | Esc releases mouse | Click to resume",0
 ALIGN 8
 unitAxis REAL4 1.0
 speed REAL4 0.0035          ; world units per millisecond
@@ -263,6 +263,7 @@ fsSource LABEL BYTE
     BYTE "layout(location=3) uniform int mode;",10
     BYTE "layout(binding=0) uniform sampler2DShadow depthMap;",10
     BYTE "layout(binding=1) uniform sampler2D rockMap;",10
+    BYTE "layout(binding=2) uniform sampler2D porcelainMap;",10
     BYTE "in vec3 P,N;",10
     BYTE "in vec4 lightClip;",10
     BYTE "in vec2 pixel;",10
@@ -280,6 +281,24 @@ fsSource LABEL BYTE
     BYTE "    vec3 a=mix(rockPatch(cell,f),rockPatch(cell+x,f-x),w.x);",10
     BYTE "    vec3 b=mix(rockPatch(cell+y,f-y),rockPatch(cell+1.,f-1.),w.x);",10
     BYTE "    return mix(a,b,w.y);",10
+    BYTE "}",10
+    BYTE "vec3 porcelain(vec3 p){",10
+    BYTE "    vec3 cobalt=vec3(.008,.036,.21);",10
+    BYTE "    float radius=length(p.xz);",10
+    BYTE "    // Four mirrored repeats around the body. Wrap derivatives at the back.",10
+    BYTE "    float u=.5+atan(p.x,p.z)*.63661977;",10
+    BYTE "    vec2 uv=vec2(u,.5-(p.y-1.23)/3.2);",10
+    BYTE "    vec2 dx=dFdx(uv), dy=dFdy(uv);",10
+    BYTE "    dx.x-=4.*round(dx.x*.25); dy.x-=4.*round(dy.x*.25);",10
+    BYTE "    vec3 body=textureGrad(porcelainMap,uv,dx,dy).rgb;",10
+    BYTE "    vec3 lid=texture(porcelainMap,.5+p.xz/2.95).rgb;",10
+    BYTE "    vec3 side=texture(porcelainMap,vec2(p.x,-p.y)/2.1).rgb;",10
+    BYTE "    vec3 paint=mix(body,side,smoothstep(1.95,2.13,abs(p.x)));",10
+    BYTE "    if(p.y>2.39 && radius<1.38) paint=lid;",10
+    BYTE "    if(p.y>2.69 || (p.y>2.36 && radius>1.3 && radius<1.57)) return cobalt;",10
+    BYTE "    float band=min(abs(p.y-.20)-.035,abs(p.y-2.27)-.022);",10
+    BYTE "    float ink=1.-smoothstep(-.012,.012,band);",10
+    BYTE "    return mix(paint,cobalt,ink*(1.-smoothstep(1.95,2.1,radius)));",10
     BYTE "}",10
     BYTE "float visibility(float nl){",10
     BYTE "    vec3 q=.5*lightClip.xyz/lightClip.w+.5;",10
@@ -312,11 +331,12 @@ fsSource LABEL BYTE
     BYTE "    l=normalize(l);",10
     BYTE "    float nl=max(dot(n,l),0.);",10
     BYTE "    float lit=visibility(nl)*power;",10
-    BYTE "    vec3 base=vec3(.013,.32,.36);",10
+    BYTE "    vec3 base;",10
     BYTE "    if(mode==2){",10
     BYTE "        // World-space mapping with a six-unit texture scale.",10
     BYTE "        vec2 uv=P.xz/(6.0*.38);",10
     BYTE "        base=rockFloor(uv)*vec3(.64,.68,.74);",10
+    BYTE "    }else{ base=porcelain(P-vec3(0,.38,0));",10
     BYTE "    }",10
     BYTE "    float fill=max(dot(n,normalize(vec3(-.6,.8,.5))),0.);",10
     BYTE "    vec3 ambient=vec3(.11,.15,.22)+fill*vec3(.14,.19,.26);",10
@@ -630,7 +650,7 @@ scanLine PROC
     ret
 scanLine ENDP
 
-; Decode the JPEG once with Windows GDI+. The OBJ loader has already
+; Decode each color texture once with Windows GDI+. The OBJ loader has already
 ; resolved the executable directory, so reuse its path prefix.
 includelib gdiplus.lib
 GdiplusStartup PROTO
@@ -645,6 +665,8 @@ MultiByteToWideChar PROTO
 
 .const
 rockName BYTE "data\rock_texture.jpeg",0
+porcelainName BYTE "data\porcelain.png",0
+porcelainError BYTE "Could not load or upload data\porcelain.png beside the executable.",0
 rockError BYTE "Could not load or upload data\rock_texture.jpeg beside the executable.",0
 ALIGN 8
 startupInput DWORD 1,0
@@ -652,7 +674,7 @@ startupInput DWORD 1,0
              DWORD 0,0
 .data?
 assetOffset DWORD ?
-rockID DWORD ?
+textureID DWORD ?
 gdipToken QWORD ?
 bitmapPtr QWORD ?
 bitmapData QWORD 4 DUP (?)
@@ -660,21 +682,24 @@ imageRect DWORD 4 DUP (?)
 widePath WORD 512 DUP (?)
 
 .code
-loadRock PROC
+; RCX = asset name, EDX = texture unit. OpenGL keeps each binding alive.
+loadColorMap PROC
     push rbx
     sub rsp, 80
     xor ebx, ebx
+    mov [rsp+72], edx
+    mov r8, rcx
     lea rdx, filePath
     mov eax, assetOffset
     add rdx, rax
-    lea r8, rockName
+
     xor ecx, ecx
-rockCopy:
+copyAsset:
     mov al, [r8+rcx]
     mov [rdx+rcx], al
     inc ecx
     test al, al
-    jnz rockCopy
+    jnz copyAsset
     xor ecx, ecx                  ; CP_ACP matches GetModuleFileNameA
     xor edx, edx
     lea r8, filePath
@@ -684,13 +709,13 @@ rockCopy:
     mov DWORD PTR [rsp+40], LENGTHOF widePath
     call MultiByteToWideChar
     test eax, eax
-    jz rockDone
+    jz mapDone
     lea rcx, gdipToken
     lea rdx, startupInput
     xor r8d, r8d
     call GdiplusStartup
     test eax, eax
-    jnz rockDone
+    jnz mapDone
     lea rcx, widePath
     lea rdx, bitmapPtr
     call GdipCreateBitmapFromFile
@@ -720,14 +745,14 @@ rockCopy:
     cmp DWORD PTR bitmapData[8], eax
     jne unlockImage
 
-    ; Unit 1 stays bound to the color texture. Unit 0 holds the shadow map.
-    mov ecx, 84C1h
+    ; Units 1 and 2 hold rock and porcelain. Unit 0 holds the shadow map.
+    mov ecx, [rsp+72]
     call pActiveTexture
     mov ecx, 1
-    lea rdx, rockID
+    lea rdx, textureID
     call glGenTextures
     mov ecx, 0DE1h
-    mov edx, rockID
+    mov edx, textureID
     call glBindTexture
     mov ecx, 0DE1h
     xor edx, edx
@@ -770,12 +795,12 @@ disposeImage:
 stopGdip:
     mov rcx, gdipToken
     call GdiplusShutdown
-rockDone:
+mapDone:
     mov eax, ebx
     add rsp, 80
     pop rbx
     ret
-loadRock ENDP
+loadColorMap ENDP
 loadMesh PROC
     sub rsp, 72
     ; Resolve the asset relative to textured_shadowing.exe, independent of CMD's directory.
@@ -1369,11 +1394,22 @@ meshReady:
     call MessageBoxA
     jmp failed
 coreReady:
-    call loadRock
+    lea rcx, rockName
+    mov edx, 84C1h
+    call loadColorMap
+    test eax, eax
+    jz rockFailed
+    lea rcx, porcelainName
+    mov edx, 84C2h
+    call loadColorMap
     test eax, eax
     jnz textureReady
-    xor ecx, ecx
+    lea rdx, porcelainError
+    jmp mapFailed
+rockFailed:
     lea rdx, rockError
+mapFailed:
+    xor ecx, ecx
     lea r8, titleText
     mov r9d, 10h
     call MessageBoxA
