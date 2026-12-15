@@ -55,7 +55,7 @@ playerZ REAL4 0.0
 faceX REAL4 0.0
 faceZ REAL4 -1.0
 yaw REAL4 0.0
-pitch REAL4 15.0
+pitch REAL4 6.0
 lightPos REAL4 4.0, 9.0, 3.0
 limitLow REAL4 -15.0
 limitHigh REAL4 15.0
@@ -131,7 +131,7 @@ glClearColor PROTO
 glPolygonOffset PROTO
 glGetError PROTO
 
-ROCK_SIZE EQU 2048
+FIELD_SIZE EQU 2048
 SHADOW_SIZE EQU 2048
 .const
 contextName BYTE "wglCreateContextAttribsARB",0
@@ -214,7 +214,7 @@ vsSource LABEL BYTE
     BYTE "}",10
     BYTE "vec3 shadowAim(){ return vec3(actor.x+.15,1.,actor.y); }",10
     BYTE "layout(binding=3) uniform sampler2D terrain;",10
-    BYTE "const float amplitude=.062; // rock heights span [-amplitude,+amplitude]",10
+    BYTE "const float amplitude=.022; // grass heights span [-amplitude,+amplitude]",10
     BYTE "out vec3 P,N;",10
     BYTE "out vec2 texCoord;",10
     BYTE "layout(std430,binding=0) readonly buffer Model { uvec4 header; vec4 data[]; };",10
@@ -238,6 +238,11 @@ vsSource LABEL BYTE
     BYTE "}",10
     BYTE "void main(){",10
     BYTE "    int id=gl_VertexID;",10
+    BYTE "    if(mode==3){ // Sky at the far plane, independent of camera translation.",10
+    BYTE "        pixel=corners[id]*2.-1.;",10
+    BYTE "        gl_Position=vec4(pixel,.99995,1.);",10
+    BYTE "        return;",10
+    BYTE "    }",10
     BYTE "    if(mode==5){ // bake one continuous floor texture at startup",10
     BYTE "        P=vec3(corners[id].x-.5,0,corners[id].y-.5)*32.;",10
     BYTE "        gl_Position=vec4(corners[id]*2.-1.,0,1);",10
@@ -256,13 +261,24 @@ vsSource LABEL BYTE
     BYTE "        float y=relief==0 ? 0. : amplitude*(2.*textureLod(terrain,uv,2.).a-1.);",10
     BYTE "        P=vec3(uv.x*32.-16.,y,uv.y*32.-16.);",10
     BYTE "        N=vec3(0,1,0);",10
-    BYTE "    }else if(mode==3){ // tessellate the light marker on the GPU",10
-    BYTE "        const int tri[6]=int[](0,1,2,2,1,3);",10
-    BYTE "        int cell=id/6;",10
-    BYTE "        vec2 uv=(vec2(cell%32,cell/32)+corners[tri[id%6]])/vec2(32,16);",10
-    BYTE "        float a=6.2831853*uv.x, b=3.14159265*(uv.y-.5);",10
-    BYTE "        N=vec3(cos(a)*cos(b),sin(b),sin(a)*cos(b));",10
-    BYTE "        P=light+.145*N;",10
+    BYTE "    }else if(mode==6){",10
+    BYTE "        // Three tapered blades per clump, anchored to a stable world grid.",10
+    BYTE "        int blade=id/3, part=id%3, clump=blade/3;",10
+    BYTE "        vec2 cell=floor(actor.xy*10.)+vec2(clump%200,clump/200)-100.;",10
+    BYTE "        vec3 h=fract(vec3(cell.xyx)*vec3(.1031,.1030,.0973));",10
+    BYTE "        h+=dot(h,h.yzx+33.33);",10
+    BYTE "        h=fract((h.xxy+h.yzz)*h.zyx);",10
+    BYTE "        vec2 root=(cell+h.xy)*.1;",10
+    BYTE "        float fade=1.-smoothstep(3.,9.9,length(root-actor.xy));",10
+    BYTE "        float a=h.z*6.28+float(blade%3)*2.0944;",10
+    BYTE "        vec2 dir=vec2(cos(a),sin(a));",10
+    BYTE "        vec2 uv=root/32.+.5;",10
+    BYTE "        float y=relief==0?0.:amplitude*(2.*textureLod(terrain,uv,2.).a-1.);",10
+    BYTE "        float tip=part==2?1.:0.;",10
+    BYTE "        vec2 p=root+fade*(tip*.041*dir+(1.-tip)*vec2(-dir.y,dir.x)*(float(part)-.5)*.021);",10
+    BYTE "        P=vec3(p.x,y-.012+tip*fade*(.05+.075*h.z),p.y);",10
+    BYTE "        N=normalize(vec3(dir.x*.26,1.,dir.y*.26));",10
+    BYTE "        texCoord=vec2(tip,h.y);",10
     BYTE "    }else{",10
     BYTE "        vec4 corner=data[id];",10
     BYTE "        texCoord=corner.yz;",10
@@ -276,7 +292,7 @@ vsSource LABEL BYTE
     BYTE "        mat2 turn=mat2(actor.w,-actor.z,actor.z,actor.w);",10
     BYTE "        P.xz=turn*P.xz+actor.xy;",10
     BYTE "        N.xz=turn*N.xz;",10
-    BYTE "        P.y+=.045;",10
+    BYTE "        P.y+=.014;",10
     BYTE "    }",10
     BYTE "    // Aim the shadow frustum at the player while the light stays fixed.",10
     BYTE "    vec3 f=normalize(shadowAim()-light);",10
@@ -310,9 +326,10 @@ fsSource LABEL BYTE
     BYTE "}",10
     BYTE "vec3 shadowAim(){ return vec3(actor.x+.15,1.,actor.y); }",10
     BYTE "layout(binding=3) uniform sampler2D terrain;",10
-    BYTE "const float amplitude=.062; // rock heights span [-amplitude,+amplitude]",10
+    BYTE "const float amplitude=.022; // grass heights span [-amplitude,+amplitude]",10
     BYTE "layout(binding=0) uniform sampler2DShadow depthMap;",10
-    BYTE "layout(binding=1) uniform sampler2D rockMap;",10
+    BYTE "layout(binding=4) uniform sampler2D skyMap;",10
+    BYTE "layout(binding=1) uniform sampler2D grassMap;",10
     BYTE "layout(binding=2) uniform sampler2D characterMap;",10
     BYTE "in vec3 P,N;",10
     BYTE "in vec2 texCoord;",10
@@ -321,16 +338,16 @@ fsSource LABEL BYTE
     BYTE "out vec4 color;",10
     BYTE "// Blend four overlapping patches with different source offsets.",10
     BYTE "// All samples stay inside the JPEG, so its edges need not match.",10
-    BYTE "vec3 rockPatch(vec2 cell,vec2 local){",10
+    BYTE "vec3 grassPatch(vec2 cell,vec2 local){",10
     BYTE "    vec2 h=fract(sin(mat2(127.1,311.7,269.5,183.3)*cell)*43758.54);",10
-    BYTE "    return textureGrad(rockMap,.5+.38*local+.2*(h-.5),dFdx(P.xz)/6.,dFdy(P.xz)/6.).rgb;",10
+    BYTE "    return textureGrad(grassMap,.5+.38*local+.2*(h-.5),dFdx(P.xz)/6.,dFdy(P.xz)/6.).rgb;",10
     BYTE "}",10
-    BYTE "vec3 rockFloor(vec2 p){",10
+    BYTE "vec3 grassFloor(vec2 p){",10
     BYTE "    vec2 cell=floor(p), f=fract(p);",10
     BYTE "    vec2 w=smoothstep(.32,.68,f);",10
     BYTE "    vec2 x=vec2(1,0), y=vec2(0,1);",10
-    BYTE "    vec3 a=mix(rockPatch(cell,f),rockPatch(cell+x,f-x),w.x);",10
-    BYTE "    vec3 b=mix(rockPatch(cell+y,f-y),rockPatch(cell+1.,f-1.),w.x);",10
+    BYTE "    vec3 a=mix(grassPatch(cell,f),grassPatch(cell+x,f-x),w.x);",10
+    BYTE "    vec3 b=mix(grassPatch(cell+y,f-y),grassPatch(cell+1.,f-1.),w.x);",10
     BYTE "    return mix(a,b,w.y);",10
     BYTE "}",10
     BYTE "// Sample only the fine relief missing from the displaced grid by tracing",10
@@ -402,38 +419,68 @@ fsSource LABEL BYTE
     BYTE "void main(){",10
     BYTE "    if(mode==0) return;",10
     BYTE "    if(mode==5){",10
-    BYTE "        // Smooth only the baked height. Keep the original rock colors sharp.",10
+    BYTE "        // Smooth only the baked height. Keep the original grass colors sharp.",10
     BYTE "        vec2 uv=P.xz/(6.*.38);",10
     BYTE "        vec2 stepUV=dFdx(uv)+dFdy(uv);",10
-    BYTE "        vec3 rock=rockFloor(uv);",10
+    BYTE "        vec3 grass=grassFloor(uv);",10
     BYTE "        const float w[5]=float[](1.,4.,6.,4.,1.);",10
     BYTE "        float height=0.;",10
     BYTE "        for(int j=-2;j<=2;++j) for(int i=-2;i<=2;++i){",10
-    BYTE "            vec3 c=rockFloor(uv+vec2(i,j)*stepUV*1.5);",10
-    BYTE "            float h=smoothstep(.12,.98,dot(c,vec3(.2126,.7152,.0722)));",10
+    BYTE "            vec3 c=grassFloor(uv+vec2(i,j)*stepUV*1.5);",10
+    BYTE "            float h=smoothstep(.035,.38,dot(c,vec3(.2126,.7152,.0722)));",10
     BYTE "            height+=w[i+2]*w[j+2]*h;",10
     BYTE "        }",10
-    BYTE "        color=vec4(rock,height/256.);",10
+    BYTE "        color=vec4(grass,height/256.);",10
     BYTE "        return;",10
     BYTE "    }",10
     BYTE "    if(mode==4){ color=vec4(hud(),1); return; }",10
-    BYTE "    if(mode==3){ color=vec4(1,.87,.49,1); return; }",10
+    BYTE "    if(mode==3){",10
+    BYTE "        // Undo the orbit camera rotation for an equirectangular panorama.",10
+    BYTE "        vec3 ray=vec3(pixel*vec2(screen.x/screen.y,1.)*tan(radians(32.5)),-1.);",10
+    BYTE "        vec2 a=radians(vec2(camera.w,screen.z)), c=cos(a), s=sin(a);",10
+    BYTE "        ray.yz=mat2(c.y,-s.y,s.y,c.y)*ray.yz;",10
+    BYTE "        ray.xz=mat2(c.x,s.x,-s.x,c.x)*ray.xz;",10
+    BYTE "        ray=normalize(ray);",10
+    BYTE "        float u=fract(.71+atan(ray.x,-ray.z)/6.2831853);",10
+    BYTE "        float t=.562-atan(ray.y*2.4)*.43;",10
+    BYTE "        vec3 sky=textureLod(skyMap,vec2(u,clamp(t,.001,.999)),0.).rgb;",10
+    BYTE "        // Feather the two ends of the panorama at the longitude seam.",10
+    BYTE "        float seam=min(u,1.-u);",10
+    BYTE "        vec3 other=textureLod(skyMap,vec2(1.-u,clamp(t,.001,.999)),0.).rgb;",10
+    BYTE "        sky=mix(sky,other,.5*(1.-smoothstep(0.,.012,seam)));",10
+    BYTE "        // Beyond the detailed mesh continue the meadow to the horizon.",10
+    BYTE "        float distanceXZ=eye().y/max(.001,-ray.y);",10
+    BYTE "        vec2 field=eye().xz+ray.xz*distanceXZ;",10
+    BYTE "        vec3 meadow=texture(grassMap,field/4.).rgb*vec3(1.,.98,1.05);",10
+    BYTE "        sky=mix(sky,meadow,smoothstep(.005,.105,-ray.y));",10
+    BYTE "        color=vec4(pow(sky,vec3(1./2.2)),1.);",10
+    BYTE "        return;",10
+    BYTE "    }",10
     BYTE "    vec3 n=normalize(N), v=normalize(eye()-P), hit=P;",10
     BYTE "    vec3 base;",10
     BYTE "    if(mode==2){",10
-    BYTE "        vec4 rock=ground(v,n,hit);",10
-    BYTE "        base=rock.rgb*vec3(.64,.68,.74);",10
+    BYTE "        vec4 grass=ground(v,n,hit);",10
+    BYTE "        base=grass.rgb*vec3(1.05,1.,1.18);",10
+    BYTE "        base*=.91+.09*sin(P.x*1.6+sin(P.z))+.06*cos(P.z*2.7-P.x);",10
+    BYTE "    }else if(mode==6){",10
+    BYTE "        base=mix(vec3(.026,.085,.012),vec3(.17,.37,.036),texCoord.x)*(.68+.48*texCoord.y);",10
     BYTE "    }else{ base=texture(characterMap,texCoord).rgb; }",10
     BYTE "    vec3 l=light-hit;",10
-    BYTE "    float power=105./(42.+dot(l,l));",10
+    BYTE "    float power=mix(.72,1.1,145./(145.+dot(l,l)));",10
     BYTE "    l=normalize(l);",10
     BYTE "    float nl=max(dot(n,l),0.);",10
     BYTE "    float lit=visibility(nl,hit)*power;",10
     BYTE "    float fill=max(dot(n,normalize(vec3(-.6,.8,.5))),0.);",10
     BYTE "    vec3 ambient=vec3(.26,.29,.34)+fill*vec3(.14,.19,.26);",10
     BYTE "    float spec=pow(max(dot(n,normalize(l+v)),0.),mode==2?28.:66.);",10
-    BYTE "    vec3 direct=vec3(1.,.84,.49)*lit*nl*(base+spec*(mode==2?.055:.085));",10
-    BYTE "    color=vec4(pow(base*ambient+direct,vec3(1./2.2)),1.);",10
+    BYTE "    vec3 direct=vec3(1.,.84,.49)*lit*nl*(base+spec*(mode==1?.085:.008));",10
+    BYTE "    vec3 rgb=base*ambient+direct;",10
+    BYTE "    if(mode==2 || mode==6){",10
+    BYTE "        float edge=smoothstep(13.,16.,max(abs(P.x),abs(P.z)));",10
+    BYTE "        if(mode==2) rgb=mix(rgb,texture(grassMap,P.xz/4.).rgb*vec3(1.,.98,1.05),edge);",10
+    BYTE "        rgb=mix(rgb,vec3(.34,.52,.21),smoothstep(9.,35.,length(P-eye()))*.35*(1.-edge));",10
+    BYTE "    }",10
+    BYTE "    color=vec4(pow(rgb,vec3(1./2.2)),1.);",10
     BYTE "}",10
     BYTE 0
 bg REAL4 0.045,0.065,0.105
@@ -655,7 +702,6 @@ coreDone:
     pop rbx
     ret
 initCore ENDP
-
 compileStage PROC
     push rbx
     sub rsp, 48
@@ -707,11 +753,13 @@ GdipDisposeImage PROTO
 MultiByteToWideChar PROTO
 
 .const
-rockName BYTE "data\rock_texture.jpeg",0
+skyName BYTE "data\alpine_sky.png",0
+skyError BYTE "Could not load data\alpine_sky.png.",0
+grassName BYTE "data\grass.png",0
 characterName BYTE "data\Character\Textures\main_texture.png",0
 characterError BYTE "Could not load or upload data\Character\Textures\main_texture.png beside the executable.",0
-bakeError BYTE "Could not create the rock height field.",0
-rockError BYTE "Could not load or upload data\rock_texture.jpeg beside the executable.",0
+bakeError BYTE "Could not create the grass height field.",0
+grassError BYTE "Could not load or upload data\grass.png beside the executable.",0
 ALIGN 8
 startupInput DWORD 1,0
              QWORD 0
@@ -789,7 +837,7 @@ copyAsset:
     cmp DWORD PTR bitmapData[8], eax
     jne unlockImage
 
-    ; Units 1 and 2 hold rock and character. Unit 0 holds the shadow map.
+    ; Units 1 and 2 hold grass and character. Unit 0 holds the shadow map.
     mov ecx, [rsp+72]
     call pActiveTexture
     mov ecx, 1
@@ -988,7 +1036,7 @@ reliefOn DWORD 1
 terrainID DWORD ?
 bakeFBO DWORD ?
 .code
-; Bake the original four-patch rock blend once. Unit 3 stores linear RGB
+; Bake the original four-patch grass blend once. Unit 3 stores linear RGB
 ; and height in alpha, shared by the grid, normal reconstruction and ray march.
 bakeTerrain PROC
     sub rsp, 72
@@ -1003,8 +1051,8 @@ bakeTerrain PROC
     mov ecx, 0DE1h
     xor edx, edx
     mov r8d, 8058h              ; GL_RGBA8
-    mov r9d, ROCK_SIZE
-    mov DWORD PTR [rsp+32], ROCK_SIZE
+    mov r9d, FIELD_SIZE
+    mov DWORD PTR [rsp+32], FIELD_SIZE
     mov DWORD PTR [rsp+40], 0
     mov DWORD PTR [rsp+48], 1908h
     mov DWORD PTR [rsp+56], 1401h
@@ -1043,8 +1091,8 @@ bakeTerrain PROC
     jne bakeFailed
     xor ecx, ecx
     xor edx, edx
-    mov r8d, ROCK_SIZE
-    mov r9d, ROCK_SIZE
+    mov r8d, FIELD_SIZE
+    mov r9d, FIELD_SIZE
     call glViewport
     mov ecx, emptyVAO
     call pBindVertexArray
@@ -1127,7 +1175,8 @@ draw PROC
     mov edx, reliefOn
     call pUniform1i
     renderBatch 2, 5, <516 * 256> ; one connected strip across the grid
-    renderBatch 3, 4, 3072       ; sphere
+    renderBatch 6, 4, 360000     ; 200 x 200 clumps, 3 blades each
+    renderBatch 3, 5, 4          ; panoramic sky
     mov ecx, 0B71h
     call glDisable
     renderBatch 4, 5, 4          ; FPS
@@ -1517,11 +1566,19 @@ meshReady:
     call MessageBoxA
     jmp failed
 coreReady:
-    lea rcx, rockName
+    lea rcx, skyName
+    mov edx, 84C4h
+    call loadColorMap
+    test eax, eax
+    jnz skyReady
+    lea rdx, skyError
+    jmp mapFailed
+skyReady:
+    lea rcx, grassName
     mov edx, 84C1h
     call loadColorMap
     test eax, eax
-    jz rockFailed
+    jz grassFailed
     lea rcx, characterName
     mov edx, 84C2h
     call loadColorMap
@@ -1529,8 +1586,8 @@ coreReady:
     jnz textureReady
     lea rdx, characterError
     jmp mapFailed
-rockFailed:
-    lea rdx, rockError
+grassFailed:
+    lea rdx, grassError
 mapFailed:
     xor ecx, ecx
     lea r8, titleText
