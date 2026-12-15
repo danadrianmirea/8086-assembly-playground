@@ -1,6 +1,7 @@
 ; Terrain and contact calculations for third_person_terrain.asm.
 ; Each 0.5-unit square is split along the (1,0) to (0,1) diagonal.
-SIDE EQU 513
+HALF_CELLS EQU 360             ; 180 world units at half-unit spacing
+SIDE EQU (2*HALF_CELLS+1)
 ROW_BYTES EQU SIDE*4
 POSE_STRIDE EQU POINTS*32
 .const
@@ -48,10 +49,10 @@ weightB REAL4 ?
 
 buildHeights PROC
     lea r10, heights
-    mov r8d,-256
+    mov r8d,-HALF_CELLS
 zRow:
     mov [rsp+8],r8d
-    mov r9d,-256
+    mov r9d,-HALF_CELLS
 xColumn:
     mov [rsp+12],r9d
     lea rax,waves
@@ -74,16 +75,16 @@ sumWave:
     fstp DWORD PTR [r10]
     add r10,4
     inc r9d
-    cmp r9d,256
+    cmp r9d,HALF_CELLS
     jle xColumn
     inc r8d
-    cmp r8d,256
+    cmp r8d,HALF_CELLS
     jle zRow
     ret
 buildHeights ENDP
 
 ; XMM0, XMM1 = world X,Z within the field. Return height in XMM0.
-; Player bounds leave eight units for all pose and camera samples.
+; Player bounds leave sixty units for all pose and camera samples.
 ; Clobbers only RAX, RCX, RDX and XMM0.0.3.
 surfaceHeight PROC
     addss xmm0,fieldExtent
