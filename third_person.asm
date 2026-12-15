@@ -56,7 +56,7 @@ faceX REAL4 0.0
 faceZ REAL4 -1.0
 yaw REAL4 0.0
 pitch REAL4 6.0
-lightPos REAL4 4.0, 9.0, 3.0
+sunDirection REAL4 7.0, 9.0, 4.0
 ; World-space half widths. Leave room behind the player for the orbit camera.
 fieldExtent REAL4 128.0
 limitLow REAL4 -120.0
@@ -199,6 +199,17 @@ functionNames QWORD nameGenVertexArrays
     QWORD nameGenerateMipmap
     QWORD nameCheckFramebufferStatus
     QWORD 0
+; Use the same player-centered orthographic projection for casters and receivers.
+; The sun direction is constant across the whole field.
+shadowProjection MACRO
+    BYTE "vec3 shadowSpace(vec3 world){",10
+    BYTE "    vec3 f=-normalize(light);",10
+    BYTE "    vec3 r=normalize(cross(f,vec3(0,0,1)));",10
+    BYTE "    vec3 d=world-vec3(actor.x,1.,actor.y);",10
+    BYTE "    return vec3(dot(d,r),dot(d,cross(r,f)),dot(d,f))/vec3(4.,4.,8.);",10
+    BYTE "}",10
+ENDM
+
 ; GLSL vertex shader
 vsSource LABEL BYTE
     BYTE "#version 430 core",10
@@ -214,7 +225,7 @@ vsSource LABEL BYTE
     BYTE "    vec3 dir=vec3(sin(a.x)*cos(a.y),-sin(a.y),-cos(a.x)*cos(a.y));",10
     BYTE "    return vec3(actor.x,1.08,actor.y)-4.25*dir;",10
     BYTE "}",10
-    BYTE "vec3 shadowAim(){ return vec3(actor.x+.15,1.,actor.y); }",10
+    shadowProjection
     BYTE "// Fade only the nearby perimeter, using the player as the reference.",10
     BYTE "float boundaryFade(vec2 p){",10
     BYTE "    float extent=max(abs(p.x),abs(p.y));",10
@@ -241,7 +252,6 @@ vsSource LABEL BYTE
     BYTE "    p=mix(data[i].xyz,data[j].xyz,fract(t));",10
     BYTE "    n=mix(data[i+1].xyz,data[j+1].xyz,fract(t));",10
     BYTE "}",10
-    BYTE "out vec4 lightClip;",10
     BYTE "out vec2 pixel;",10
     BYTE "const vec2 corners[4]=vec2[](vec2(0),vec2(1,0),vec2(0,1),vec2(1));",10
     BYTE "vec4 perspective(vec3 p,float scale,float aspect,float n,float f){",10
@@ -314,12 +324,7 @@ vsSource LABEL BYTE
     BYTE "        N.xz=turn*N.xz;",10
     BYTE "        P.y+=.014;",10
     BYTE "    }",10
-    BYTE "    // Aim the shadow frustum at the player while the light stays fixed.",10
-    BYTE "    vec3 f=normalize(shadowAim()-light);",10
-    BYTE "    vec3 r=normalize(cross(f,vec3(0,0,1)));",10
-    BYTE "    vec3 v=P-light;",10
-    BYTE "    lightClip=perspective(vec3(dot(v,r),dot(v,cross(r,f)),dot(v,f)),1.,1.,.8,40.);",10
-    BYTE "    if(mode==0){ gl_Position=lightClip; return; }",10
+    BYTE "    if(mode==0){ gl_Position=vec4(shadowSpace(P),1.); return; }",10
     BYTE "    vec2 a=radians(vec2(camera.w,screen.z));",10
     BYTE "    vec2 c=cos(a), s=sin(a);",10
     BYTE "    vec3 p=P-eye();",10
@@ -344,7 +349,7 @@ fsSource LABEL BYTE
     BYTE "    vec3 dir=vec3(sin(a.x)*cos(a.y),-sin(a.y),-cos(a.x)*cos(a.y));",10
     BYTE "    return vec3(actor.x,1.08,actor.y)-4.25*dir;",10
     BYTE "}",10
-    BYTE "vec3 shadowAim(){ return vec3(actor.x+.15,1.,actor.y); }",10
+    shadowProjection
     BYTE "// Fade only the nearby perimeter, using the player as the reference.",10
     BYTE "float boundaryFade(vec2 p){",10
     BYTE "    float extent=max(abs(p.x),abs(p.y));",10
@@ -362,7 +367,6 @@ fsSource LABEL BYTE
     BYTE "layout(binding=2) uniform sampler2D characterMap;",10
     BYTE "in vec3 P,N;",10
     BYTE "in vec2 texCoord;",10
-    BYTE "in vec4 lightClip;",10
     BYTE "in vec2 pixel;",10
     BYTE "out vec4 color;",10
     BYTE "// Blend four overlapping patches with different source offsets.",10
@@ -417,15 +421,8 @@ fsSource LABEL BYTE
     BYTE "    return textureGrad(terrain,uv,dx,dy);",10
     BYTE "}",10
     BYTE "float visibility(float nl,vec3 hit){",10
-    BYTE "    vec4 clip=lightClip;",10
-    BYTE "    if(mode==2){",10
-    BYTE "        vec3 f=normalize(shadowAim()-light), r=normalize(cross(f,vec3(0,0,1)));",10
-    BYTE "        vec3 d=hit-P;",10
-    BYTE "        float dz=dot(d,f);",10
-    BYTE "        clip+=vec4(dot(d,r),dot(d,cross(r,f)),dz*(40.8/39.2),dz);",10
-    BYTE "    }",10
-    BYTE "    vec3 q=.5*clip.xyz/clip.w+.5;",10
-    BYTE "    if(clip.w<=0. || any(lessThan(q,vec3(0))) || any(greaterThan(q,vec3(1)))) return 1.;",10
+    BYTE "    vec3 q=.5*shadowSpace(hit)+.5;",10
+    BYTE "    if(any(lessThan(q,vec3(0))) || any(greaterThan(q,vec3(1)))) return 1.;",10
     BYTE "    vec2 texel=1./vec2(textureSize(depthMap,0));",10
     BYTE "    float z=q.z-max(.00008,.00042*(1.-nl));",10
     BYTE "    float sum=0.;",10
@@ -494,11 +491,9 @@ fsSource LABEL BYTE
     BYTE "    }else if(mode==6){",10
     BYTE "        base=mix(vec3(.026,.085,.012),vec3(.17,.37,.036),texCoord.x)*(.68+.48*texCoord.y);",10
     BYTE "    }else{ base=texture(characterMap,texCoord).rgb; }",10
-    BYTE "    vec3 l=light-hit;",10
-    BYTE "    float power=mix(.72,1.1,145./(145.+dot(l,l)));",10
-    BYTE "    l=normalize(l);",10
+    BYTE "    vec3 l=normalize(light);",10
     BYTE "    float nl=max(dot(n,l),0.);",10
-    BYTE "    float lit=visibility(nl,hit)*power;",10
+    BYTE "    float lit=visibility(nl,hit);",10
     BYTE "    float fill=max(dot(n,normalize(vec3(-.6,.8,.5))),0.);",10
     BYTE "    vec3 ambient=vec3(.26,.29,.34)+fill*vec3(.14,.19,.26);",10
     BYTE "    float spec=pow(max(dot(n,normalize(l+v)),0.),mode==2?28.:66.);",10
@@ -1025,9 +1020,9 @@ updateUniforms PROC
     movss DWORD PTR [rsp+32], xmm0
     call pUniform4f
     mov ecx, 2
-    movss xmm1, lightPos
-    movss xmm2, lightPos[4]
-    movss xmm3, lightPos[8]
+    movss xmm1, sunDirection
+    movss xmm2, sunDirection[4]
+    movss xmm3, sunDirection[8]
     call pUniform3f
 
     call milliseconds
