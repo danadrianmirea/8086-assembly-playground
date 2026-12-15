@@ -215,6 +215,15 @@ vsSource LABEL BYTE
     BYTE "    return vec3(actor.x,1.08,actor.y)-4.25*dir;",10
     BYTE "}",10
     BYTE "vec3 shadowAim(){ return vec3(actor.x+.15,1.,actor.y); }",10
+    BYTE "// Fade only the nearby perimeter, using the player as the reference.",10
+    BYTE "float boundaryFade(vec2 p){",10
+    BYTE "    float extent=max(abs(p.x),abs(p.y));",10
+    BYTE "    if(extent<camera.x-4.) return 0.;",10
+    BYTE "    vec2 nearest=clamp(p,-camera.x,camera.x);",10
+    BYTE "    if(abs(p.x)>abs(p.y)) nearest.x=sign(p.x)*camera.x;",10
+    BYTE "    else nearest.y=sign(p.y)*camera.x;",10
+    BYTE "    return 1.-smoothstep(2.,10.,length(nearest-actor.xy));",10
+    BYTE "}",10
     BYTE "layout(binding=3) uniform sampler2D terrain;",10
     BYTE "const float amplitude=.022; // grass heights span [-amplitude,+amplitude]",10
     BYTE "out vec3 P,N;",10
@@ -282,7 +291,7 @@ vsSource LABEL BYTE
     BYTE "        float a=h.z*6.28+float(blade%3)*2.0944;",10
     BYTE "        vec2 dir=vec2(cos(a),sin(a));",10
     BYTE "        // Trim the grass along the painted perimeter.",10
-    BYTE "        fade*=smoothstep(.15,.35,abs(max(abs(root.x),abs(root.y))-camera.x));",10
+    BYTE "        fade*=mix(1.,smoothstep(.15,.35,abs(max(abs(root.x),abs(root.y))-camera.x)),boundaryFade(root));",10
     BYTE "        vec2 uv=root/32.+.5;",10
     BYTE "        float y=relief==0?0.:amplitude*(2.*textureLod(terrain,uv,2.).a-1.);",10
     BYTE "        float tip=part==2?1.:0.;",10
@@ -336,6 +345,15 @@ fsSource LABEL BYTE
     BYTE "    return vec3(actor.x,1.08,actor.y)-4.25*dir;",10
     BYTE "}",10
     BYTE "vec3 shadowAim(){ return vec3(actor.x+.15,1.,actor.y); }",10
+    BYTE "// Fade only the nearby perimeter, using the player as the reference.",10
+    BYTE "float boundaryFade(vec2 p){",10
+    BYTE "    float extent=max(abs(p.x),abs(p.y));",10
+    BYTE "    if(extent<camera.x-4.) return 0.;",10
+    BYTE "    vec2 nearest=clamp(p,-camera.x,camera.x);",10
+    BYTE "    if(abs(p.x)>abs(p.y)) nearest.x=sign(p.x)*camera.x;",10
+    BYTE "    else nearest.y=sign(p.y)*camera.x;",10
+    BYTE "    return 1.-smoothstep(2.,10.,length(nearest-actor.xy));",10
+    BYTE "}",10
     BYTE "layout(binding=3) uniform sampler2D terrain;",10
     BYTE "const float amplitude=.022; // grass heights span [-amplitude,+amplitude]",10
     BYTE "layout(binding=0) uniform sampler2DShadow depthMap;",10
@@ -500,9 +518,10 @@ fsSource LABEL BYTE
     BYTE "        float guide=1.-smoothstep(.035,.035+aa,abs(d-.52));",10
     BYTE "        float along=abs(P.x)>abs(P.z)?P.z:P.x;",10
     BYTE "        guide*=step(.45,fract(along*.5))*(1.-smoothstep(.05,.4,aa));",10
+    BYTE "        vec3 unmarked=rgb;",10
     BYTE "        rgb*=1.-.52*smoothstep(-.1,.3,-d)*(1.-edge);",10
     BYTE "        rgb+=paint*nearEdge*.32*exp(-abs(d)*3.);",10
-    BYTE "        rgb=mix(rgb,paint,max(line,guide));",10
+    BYTE "        rgb=mix(unmarked,mix(rgb,paint,max(line,guide)),boundaryFade(P.xz));",10
     BYTE "    }",10
     BYTE "    color=vec4(pow(rgb,vec3(1./2.2)),1.);",10
     BYTE "}",10
