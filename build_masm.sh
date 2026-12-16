@@ -27,6 +27,7 @@ shift
 libs="kernel32 user32 gdi32 opengl32"
 case "$target" in
     fly) libs="$libs glu32" ;;
+    modern_shadowing) libs="$libs ucrt" ;;
     third_person_terrain) libs="$libs ucrt gdiplus" ;;
     *) die "unknown build target $target" ;;
 esac
