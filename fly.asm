@@ -83,9 +83,9 @@ vertical REAL4 ?
 pixelFormat WORD 40, 1
     DWORD 25h
     BYTE 0, 24
-    BYTE 15 DUP (0)
-    BYTE 24                 ; depth buffer bits
-    BYTE 14 DUP (0)
+    BYTE 13 DUP (0)         ; color channel and accumulation fields
+    BYTE 24                 ; cDepthBits at offset 23
+    BYTE 16 DUP (0)
 
 .data?
 lastTick QWORD ?
